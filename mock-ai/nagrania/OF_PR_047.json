@@ -1,0 +1,10 @@
+{
+  "pozycje": [
+    {"nr": 1, "cena": 3.02, "jm": "kg", "typ_ceny": "NETTO", "vat": null, "cytat": "fi 12: 3,02 zł/kg netto"},
+    {"nr": 2, "cena": 3.18, "jm": "kg", "typ_ceny": "NETTO", "vat": null, "cytat": "fi 8: 3,18 zł/kg netto"}
+  ],
+  "transport": {"kwota": null, "typ": null, "vat": null},
+  "termin_dostawy": "5 dni roboczych",
+  "waznosc": "14 dni",
+  "uwagi": "Brak siatek w ofercie"
+}

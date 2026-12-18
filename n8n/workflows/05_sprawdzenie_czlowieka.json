@@ -1,0 +1,349 @@
+{
+  "id": "05-sprawdzenie-czlowieka",
+  "name": "05 Sprawdzenie oferty (czlowiek)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "oferty/zatwierdz",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-05-wh-zat",
+      "name": "POST /oferty/zatwierdz",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        220
+      ],
+      "webhookId": "05-zatwierdz-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Walidacja wejscia: wymagamy tylko oferta_id. Opcjonalnie ceny_reczne (mapa nr->cena, dla SKAN).\n// NIE kasujemy istniejacych pozycji ani transportu — endpoint ma UPDATE, nie DELETE+INSERT.\nconst body = $json.body || {};\nconst oferta_id = Number(body.oferta_id);\nif (!Number.isInteger(oferta_id) || oferta_id <= 0) {\n  throw new Error('oferta_id musi byc dodatnim intem');\n}\nconst raw = (body.ceny_reczne && typeof body.ceny_reczne === 'object' && !Array.isArray(body.ceny_reczne)) ? body.ceny_reczne : {};\nconst ceny_reczne = {};\nfor (const [k, v] of Object.entries(raw)) {\n  const nr = Number(k);\n  const cena = Number(v);\n  if (!Number.isInteger(nr) || nr <= 0) throw new Error('Zly klucz w ceny_reczne: ' + k);\n  if (!(cena > 0)) throw new Error('Zla cena w ceny_reczne[' + k + ']: ' + v);\n  ceny_reczne[String(nr)] = cena;\n}\nreturn { json: { oferta_id, ceny_reczne } };"
+      },
+      "id": "node-05-val-zat",
+      "name": "Waliduj wejscie",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Jesli oferta nie ma transportu (np. SKAN) — ustaw domyslny transport 0 NETTO,\n-- zeby widok porownanie mogl policzyc razem_netto i nadac miejsce w rankingu.\nUPDATE oferty\n   SET transport_kwota = 0, transport_typ = 'NETTO'\n WHERE id = $1 AND (transport_kwota IS NULL OR transport_typ = 'NIEZNANY');\n\n-- UPSERT pozycji z ceny_reczne. Dla kazdego klucza (nr) bierzemy jm z tabeli pozycje\n-- zapytania (bo oferta moze byc SKAN bez wlasnych pozycji). Cena z ceny_reczne jako NETTO.\nINSERT INTO oferta_pozycje (oferta_id, nr, cena, jm, typ_ceny, vat)\nSELECT $1, (kv.key)::int, (kv.value)::numeric, p.jm, 'NETTO', NULL\n  FROM jsonb_each_text($2::jsonb) AS kv\n  JOIN oferty o ON o.id = $1\n  JOIN pozycje p ON p.zapytanie_id = o.zapytanie_id AND p.nr = (kv.key)::int\nON CONFLICT (oferta_id, nr) DO UPDATE\n   SET cena = EXCLUDED.cena, typ_ceny = 'NETTO';\n\n-- 'Uznaj brutto jak netto' — wszystkie pozycje tej oferty staja sie NETTO (nie przeliczamy).\nUPDATE oferta_pozycje\n   SET typ_ceny = 'NETTO'\n WHERE oferta_id = $1 AND typ_ceny <> 'NETTO';\n\n-- Finalnie: status oferty na GOTOWA (tylko gdy byla DO_SPRAWDZENIA).\nUPDATE oferty\n   SET status='GOTOWA', powody='{}', zatwierdzono=now()\n WHERE id=$1 AND status='DO_SPRAWDZENIA'\n RETURNING id, status;",
+        "options": {
+          "queryReplacement": "={{ [$json.oferta_id, JSON.stringify($json.ceny_reczne || {})] }}"
+        }
+      },
+      "id": "node-05-q-zat",
+      "name": "Zatwierdz oferte",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        220
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-notfound",
+              "leftValue": "={{ String($json.id || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-05-if-zat",
+      "name": "Czy znaleziono w DO_SPRAWDZENIA?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Oferta nie jest w statusie DO_SPRAWDZENIA lub nie istnieje' }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "node-05-r-zat-409",
+      "name": "409 (zatwierdz)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, oferta_id: $json.id, status: 'GOTOWA' }) }}",
+        "options": {}
+      },
+      "id": "node-05-r-zat-ok",
+      "name": "200 OK (zatwierdz)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "oferty/odrzuc",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-05-wh-odr",
+      "name": "POST /oferty/odrzuc",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        520
+      ],
+      "webhookId": "05-odrzuc-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE oferty SET status='ODRZUCONA', zatwierdzono=now() WHERE id=$1 AND status='DO_SPRAWDZENIA' RETURNING id, status",
+        "options": {
+          "queryReplacement": "={{ [$json.body?.oferta_id || $json.body?.id] }}"
+        }
+      },
+      "id": "node-05-q-odr",
+      "name": "Odrzuc oferte",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        520
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-notfound-o",
+              "leftValue": "={{ String($json.id || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-05-if-odr",
+      "name": "Czy znaleziono?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Oferta nie jest w statusie DO_SPRAWDZENIA lub nie istnieje' }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "node-05-r-odr-409",
+      "name": "409 (odrzuc)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, oferta_id: $json.id, status: 'ODRZUCONA' }) }}",
+        "options": {}
+      },
+      "id": "node-05-r-odr-ok",
+      "name": "200 OK (odrzuc)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 05 Sprawdzenie oferty przez czlowieka\n\nDwa webhooki POST:\n- `/oferty/zatwierdz` — body `{oferta_id, ceny_reczne?}`. Dla ŻelBet (BRUTTO): tylko `{oferta_id}` — pozycje i transport zostaja, 'brutto uznane jak netto'. Dla SKAN (Metal-Pol): `{oferta_id, ceny_reczne:{nr:cena,...}}` — UPSERT pozycji z tabeli `pozycje` zapytania + ceny z `ceny_reczne`, domyslny transport 0 NETTO.\n- `/oferty/odrzuc` — status ODRZUCONA.\n\nOba zwracaja 409 jesli oferta nie jest w DO_SPRAWDZENIA.",
+        "height": 260,
+        "width": 480
+      },
+      "id": "note-05-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "POST /oferty/zatwierdz": {
+      "main": [
+        [
+          {
+            "node": "Waliduj wejscie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Waliduj wejscie": {
+      "main": [
+        [
+          {
+            "node": "Zatwierdz oferte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zatwierdz oferte": {
+      "main": [
+        [
+          {
+            "node": "Czy znaleziono w DO_SPRAWDZENIA?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy znaleziono w DO_SPRAWDZENIA?": {
+      "main": [
+        [
+          {
+            "node": "409 (zatwierdz)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "200 OK (zatwierdz)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /oferty/odrzuc": {
+      "main": [
+        [
+          {
+            "node": "Odrzuc oferte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Odrzuc oferte": {
+      "main": [
+        [
+          {
+            "node": "Czy znaleziono?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy znaleziono?": {
+      "main": [
+        [
+          {
+            "node": "409 (odrzuc)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "200 OK (odrzuc)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "00-bledy",
+    "executionTimeout": 30,
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "2",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

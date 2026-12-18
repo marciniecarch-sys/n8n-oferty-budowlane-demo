@@ -1,0 +1,400 @@
+{
+  "id": "03-przypomnienia-raport",
+  "name": "03 Przypomnienia i raport",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node-03-schedule",
+      "name": "Codziennie 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "przypomnienia-raport",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-03-webhook",
+      "name": "Webhook /przypomnienia-raport",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        420
+      ],
+      "webhookId": "03-przypomnienia-webhook"
+    },
+    {
+      "parameters": {},
+      "id": "node-03-merge",
+      "name": "Scal triggery",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        440,
+        330
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT o.zapytanie_id, o.dostawca_id, d.nazwa, d.email, z.budowa, z.termin\nFROM odbiorcy o\nJOIN zapytania z ON z.id = o.zapytanie_id\nJOIN dostawcy d ON d.id = o.dostawca_id\nWHERE z.status = 'WYSLANE'\n  AND o.wyslano IS NOT NULL\n  AND o.odpowiedziano IS NULL\n  AND o.przypomniano IS NULL\n  AND (z.termin::timestamptz - teraz()) <= interval '2 days'",
+        "options": {}
+      },
+      "id": "node-03-select-przyp",
+      "name": "Komu wyslac przypomnienie",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        220
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "biuro@demo-budowa.test",
+        "toEmail": "={{ $json.email }}",
+        "subject": "=[{{ $json.zapytanie_id }}] Przypomnienie: oferta - stal zbrojeniowa",
+        "emailFormat": "text",
+        "text": "=Dzien dobry,\n\nUprzejme przypomnienie o zapytaniu [{{ $json.zapytanie_id }}] z dnia poprzedniego. Termin: {{ $json.termin }}.\n\nProsimy o przeslanie oferty mailem w odpowiedzi na ten watek.\n\nDOKUMENT DEMONSTRACYJNY — n8n-oferty-budowlane.",
+        "options": {}
+      },
+      "id": "node-03-send-przyp",
+      "name": "Wyslij przypomnienie",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        220
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "cred-smtp-greenmail",
+          "name": "SMTP GreenMail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE odbiorcy SET przypomniano = now() WHERE zapytanie_id=$1 AND dostawca_id=$2",
+        "options": {
+          "queryReplacement": "={{ [$('Komu wyslac przypomnienie').item.json.zapytanie_id, $('Komu wyslac przypomnienie').item.json.dostawca_id] }}"
+        }
+      },
+      "id": "node-03-oznacz-przyp",
+      "name": "Oznacz przypomniano",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1100,
+        220
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT z.id AS zapytanie_id, z.budowa, z.termin\nFROM zapytania z\nWHERE z.status = 'WYSLANE'\n  AND teraz() >= z.termin::timestamptz\n  AND z.raport_wyslano IS NULL",
+        "options": {}
+      },
+      "id": "node-03-select-raport",
+      "name": "Kiedy raport (po terminie)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        440
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ranking AS (\n  SELECT p.*, 'ranking' AS kat FROM porownanie p WHERE p.zapytanie_id = $1\n), ds AS (\n  SELECT o.id AS oferta_id, o.zapytanie_id, d.nazwa, NULL::numeric AS towar_netto, NULL::numeric AS transport_netto, 0 AS brak_pozycji, false AS kompletna, NULL::numeric AS razem_netto, o.status, o.powody, NULL::bigint AS miejsce, 'do_sprawdzenia' AS kat FROM oferty o JOIN dostawcy d ON d.id = o.dostawca_id WHERE o.zapytanie_id = $1 AND o.aktualna AND o.status = 'DO_SPRAWDZENIA'\n), braki AS (\n  SELECT NULL::int AS oferta_id, o.zapytanie_id, d.nazwa, NULL::numeric AS towar_netto, NULL::numeric AS transport_netto, 0 AS brak_pozycji, false AS kompletna, NULL::numeric AS razem_netto, 'BEZ_ODP'::text AS status, ARRAY['brak odpowiedzi']::text[] AS powody, NULL::bigint AS miejsce, 'bez_odp' AS kat FROM odbiorcy o JOIN dostawcy d ON d.id = o.dostawca_id WHERE o.zapytanie_id = $1 AND o.odpowiedziano IS NULL\n)\nSELECT row_to_json(x) AS wiersz FROM (SELECT * FROM ranking UNION ALL SELECT * FROM ds UNION ALL SELECT * FROM braki) x",
+        "options": {
+          "queryReplacement": "={{ $json.zapytanie_id }}"
+        }
+      },
+      "id": "node-03-dane-raport",
+      "name": "Dane do raportu",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        880,
+        440
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Budowanie HTML raportu: ranking + DO_SPRAWDZENIA + bez odpowiedzi.\n// Format liczb polski: 19 690,00 zl.\nconst wiersze = $input.all().map(i => i.json.wiersz || i.json);\nconst ranking = wiersze.filter(w => w.kat === 'ranking' && w.miejsce !== null).sort((a,b) => a.miejsce - b.miejsce);\nconst poza = wiersze.filter(w => w.kat === 'ranking' && w.miejsce === null);\nconst do_spr = wiersze.filter(w => w.kat === 'do_sprawdzenia');\nconst bez_odp = wiersze.filter(w => w.kat === 'bez_odp');\nconst zapytanie_id = wiersze[0]?.zapytanie_id || 'ZAP-???';\nfunction pln(n) { if (n === null || n === undefined) return '-'; return Number(n).toLocaleString('pl-PL', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' zl'; }\nlet html = `<h2>Raport dla ${zapytanie_id}</h2>`;\nhtml += '<h3>Ranking (oferty kompletne, zatwierdzone)</h3><table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\"><thead><tr><th>Miejsce</th><th>Firma</th><th>Towar</th><th>Transport</th><th>Razem netto</th></tr></thead><tbody>';\nfor (const r of ranking) html += `<tr><td>${r.miejsce}</td><td>${r.nazwa}</td><td>${pln(r.towar_netto)}</td><td>${pln(r.transport_netto)}</td><td><strong>${pln(r.razem_netto)}</strong></td></tr>`;\nhtml += '</tbody></table>';\nif (do_spr.length) { html += '<h3>Do sprawdzenia</h3><ul>'; for (const r of do_spr) html += `<li>${r.nazwa}: ${(r.powody||[]).join('; ')}</li>`; html += '</ul>'; }\nif (poza.length) { html += '<h3>Poza rankingiem (niekompletne)</h3><ul>'; for (const r of poza) html += `<li>${r.nazwa}: ${(r.powody||[]).join('; ')}</li>`; html += '</ul>'; }\nif (bez_odp.length) { html += '<h3>Bez odpowiedzi</h3><ul>'; for (const r of bez_odp) html += `<li>${r.nazwa}</li>`; html += '</ul>'; }\nhtml += '<p><em>DOKUMENT DEMONSTRACYJNY — n8n-oferty-budowlane.</em></p>';\nreturn [{ zapytanie_id, html }];"
+      },
+      "id": "node-03-buduj-raport",
+      "name": "Buduj HTML raportu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "biuro@demo-budowa.test",
+        "toEmail": "biuro@demo-budowa.test",
+        "subject": "=[{{ $json.zapytanie_id }}] Raport z zapytania ofertowego",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "node-03-send-raport",
+      "name": "Wyslij raport do biura",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        440
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "cred-smtp-greenmail",
+          "name": "SMTP GreenMail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE zapytania SET status='ZAMKNIETE', raport_wyslano=now() WHERE id=$1 AND status='WYSLANE'",
+        "options": {
+          "queryReplacement": "={{ $json.zapytanie_id }}"
+        }
+      },
+      "id": "node-03-zamknij",
+      "name": "Zamknij zapytanie",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1540,
+        440
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, przebieg: 'przypomnienia-raport' }) }}",
+        "options": {}
+      },
+      "id": "node-03-resp",
+      "name": "Odpowiedz 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        330
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 03 Przypomnienia i raport\n\nDwa triggery:\n- Schedule (codziennie 08:00) — produkcyjny.\n- Webhook /przypomnienia-raport — wywolywany z 06 po `nastepny-dzien` (tak aby demo nie wymagalo czekania do rana).\n\nCalosc uzywa funkcji SQL `teraz()` ktora dodaje `dni_przesuniecia` z tabeli `ustawienia` do now(). Dzieki temu wirtualny czas dziala w jednym miejscu.\n\nRaport korzysta z widoku `porownanie` zdefiniowanego w `001_schemat.sql` — ten sam, ktory widzi strona.",
+        "height": 260,
+        "width": 440
+      },
+      "id": "note-03-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "Codziennie 08:00": {
+      "main": [
+        [
+          {
+            "node": "Scal triggery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook /przypomnienia-raport": {
+      "main": [
+        [
+          {
+            "node": "Scal triggery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scal triggery": {
+      "main": [
+        [
+          {
+            "node": "Komu wyslac przypomnienie",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Kiedy raport (po terminie)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Komu wyslac przypomnienie": {
+      "main": [
+        [
+          {
+            "node": "Wyslij przypomnienie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyslij przypomnienie": {
+      "main": [
+        [
+          {
+            "node": "Oznacz przypomniano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kiedy raport (po terminie)": {
+      "main": [
+        [
+          {
+            "node": "Dane do raportu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dane do raportu": {
+      "main": [
+        [
+          {
+            "node": "Buduj HTML raportu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buduj HTML raportu": {
+      "main": [
+        [
+          {
+            "node": "Wyslij raport do biura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyslij raport do biura": {
+      "main": [
+        [
+          {
+            "node": "Zamknij zapytanie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zamknij zapytanie": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oznacz przypomniano": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "00-bledy",
+    "executionTimeout": 60,
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

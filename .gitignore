@@ -1,0 +1,71 @@
+# --- Środowisko lokalne ---
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+.coverage
+coverage.xml
+htmlcov/
+
+# --- Node (dla ewentualnych narzędzi pomocniczych) ---
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- Docker ---
+*.pid
+.docker/
+docker-compose.override.yml
+
+# --- n8n (lokalny stan runtime) ---
+.n8n/
+n8n_data/
+
+# --- Dokumenty generowane przez dane/generuj.py ---
+# (generowane lokalnie; .gitkeep zachowujemy, żeby folder istniał)
+dane/oferty/*.pdf
+dane/oferty/*.xlsx
+dane/oferty/*.txt
+!dane/oferty/.gitkeep
+
+# --- Runtime state symulatora ---
+symulator/stan/stan.json
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Logi i tymczasowe ---
+*.log
+logs/
+tmp/
+*.tmp
+*.bak
+
+# --- Artefakty testowe ---
+testy/wyniki/
+testy/*.xml
+testy/*.html

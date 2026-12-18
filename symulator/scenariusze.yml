@@ -1,0 +1,106 @@
+# Scenariusze reagowania ośmiu hurtowni na zapytania od biuro@demo-budowa.test.
+# Dla kazdego dostawcy:
+#   email            — adres skrzynki IMAP w GreenMail (login = adres, hasło = adres)
+#   nazwa            — pełna nazwa (idzie do From)
+#   na_zapytanie     — co wysłać na pierwszy mail od biura (lista reguł)
+#   na_przypomnienie — co wysłać na kolejny mail od biura (lista reguł)
+#   duplikat: true   — po pierwszej odpowiedzi wysyła TEN SAM mail jeszcze raz
+#                      (ten sam Message-ID — test T06)
+#   opoznienie_sek   — sztywne opóźnienie w sekundach (nadpisuje losowanie 2-15)
+#
+# Typy reguł (`typ`):
+#   pdf            — doklej plik PDF z pola `zalacznik`
+#   xlsx           — doklej plik XLSX z pola `zalacznik`
+#   tresc_z_pliku  — wczytaj treść z pliku `plik` i wyślij jako body (bez załącznika)
+#   autoodpowiedz  — mail z nagłówkiem Auto-Submitted (test T07) — nie liczy się jako oferta
+
+dostawcy:
+  stalmax:
+    email: stalmax@hurt.test
+    nazwa: StalMax Demo
+    na_zapytanie:
+      - typ: pdf
+        zalacznik: /dane/oferty/stalmax_OF-SM-114.pdf
+        temat: "Re: [ZAP-001] Oferta OF/SM/114"
+        tresc: "Dzień dobry, w załączeniu oferta na pręty i siatkę. Pozdrawiamy, StalMax Demo"
+    duplikat: true
+    opoznienie_sek: 3
+
+  hurtbud:
+    email: hurtbud@hurt.test
+    nazwa: Hurt-Bud Demo
+    na_zapytanie:
+      - typ: xlsx
+        zalacznik: /dane/oferty/hurtbud_OF-HB-205.xlsx
+        temat: "Re: [ZAP-001] Oferta Hurt-Bud"
+        tresc: "W załączniku wycena. Transport 350 zł netto. Pozdrawiamy."
+    opoznienie_sek: 5
+
+  zelbet:
+    email: zelbet@hurt.test
+    nazwa: ŻelBet Demo
+    na_zapytanie:
+      - typ: tresc_z_pliku
+        plik: /dane/oferty/zelbet_OF-ZB-088.txt
+        temat: "Re: [ZAP-001] Oferta ŻelBet (brutto)"
+    opoznienie_sek: 4
+
+  metalpol:
+    email: metalpol@hurt.test
+    nazwa: Metal-Pol Demo
+    na_zapytanie:
+      - typ: pdf
+        zalacznik: /dane/oferty/metalpol_OF-MP-312_skan.pdf
+        temat: "Re: [ZAP-001] Oferta Metal-Pol (skan)"
+        tresc: "Oferta w załączniku. Metal-Pol Demo"
+    opoznienie_sek: 6
+
+  pretex:
+    email: pretex@hurt.test
+    nazwa: Prętex Demo
+    na_zapytanie:
+      - typ: tresc_z_pliku
+        plik: /dane/oferty/pretex_OF-PR-047.txt
+        temat: "Odpowiedź na zapytanie"   # BEZ [ZAP-001] — test dopasowania po nadawcy
+    opoznienie_sek: 7
+
+  stalowniapn:
+    email: stalowniapn@hurt.test
+    nazwa: Stalownia Północ Demo
+    na_zapytanie:
+      - typ: autoodpowiedz
+        temat: "Jestem na urlopie — Stalownia Północ"
+        tresc: "Automatyczna odpowiedź. Jestem na urlopie do odwołania."
+        naglowek_auto_submitted: "auto-replied"
+    na_przypomnienie:
+      - typ: pdf
+        zalacznik: /dane/oferty/stalowniapn_OF-SN-156.pdf
+        temat: "Re: [ZAP-001] Oferta (po powrocie z urlopu)"
+        tresc: "Przepraszamy za zwłokę. Oferta w załączniku."
+    opoznienie_sek: 2
+
+  cicha:
+    email: cicha@hurt.test
+    nazwa: Cicha Hurtownia Demo
+    # celowo brak na_zapytanie i na_przypomnienie — milczy zawsze
+
+  tanistal:
+    email: tanistal@hurt.test
+    nazwa: Tani-Stal Demo
+    na_zapytanie:
+      - typ: pdf
+        zalacznik: /dane/oferty/tanistal_OF-TS-421.pdf
+        temat: "Re: [ZAP-001] Oferta Tani-Stal"
+        tresc: "Oferta w załączniku."
+    opoznienie_sek: 8
+
+newsletter:
+  # Niezamówiony mail — testuje czy workflow trafia go do niedopasowanych.
+  # Symulator sam z siebie nie wysyła newslettera (poza zakresem tej iteracji) —
+  # pole zostaje w konfiguracji na przyszłość, workflow 02 obsłuży go
+  # jak każdego innego nadawcę spoza listy dostawców.
+  nadawca: newsletter@spam.test
+  do: biuro@demo-budowa.test
+  temat: "Nowości w branży stalowej"
+  tresc: "Zapraszamy na webinar..."
+  wysylaj_co_sek: 60

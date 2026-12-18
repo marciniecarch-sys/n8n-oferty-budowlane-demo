@@ -1,0 +1,410 @@
+{
+  "id": "01-wysylka",
+  "name": "01 Wysylka zapytania",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "zapytania/wyslij",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-01-webhook",
+      "name": "Webhook /zapytania/wyslij",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "01-wysylka-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE zapytania SET status='WYSYLANIE' WHERE id=$1 AND status='SZKIC' RETURNING *",
+        "options": {
+          "queryReplacement": "={{ $json.body?.id || 'ZAP-001' }}"
+        }
+      },
+      "id": "node-01-zajmij",
+      "name": "Zajmij zlecenie (SZKIC->WYSYLANIE)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        300
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ String($json.id || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-01-if-pusty",
+      "name": "Czy zapytanie bylo w SZKIC?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Zapytanie nie w statusie SZKIC lub nie istnieje' }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "node-01-resp-409",
+      "name": "Odpowiedz 409",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT nr, opis, ilosc, jm FROM pozycje WHERE zapytanie_id=$1 ORDER BY nr",
+        "options": {
+          "queryReplacement": "={{ $('Zajmij zlecenie (SZKIC->WYSYLANIE)').item.json.id }}"
+        }
+      },
+      "id": "node-01-select-poz",
+      "name": "Pobierz pozycje zapytania",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        880,
+        420
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Zbiera pozycje do tabeli HTML. Pozycje w $input. Format polski (3,2 t).\nconst pozycje = $input.all().map(i => i.json);\nconst wiersze = pozycje.map(p => `<tr><td>${p.nr}</td><td>${p.opis}</td><td style=\"text-align:right\">${String(p.ilosc).replace('.',',')}</td><td>${p.jm}</td></tr>`).join('');\nconst tabelaHtml = `<table border=\"1\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse\"><thead><tr><th>Nr</th><th>Opis</th><th>Ilosc</th><th>Jm</th></tr></thead><tbody>${wiersze}</tbody></table>`;\nconst tabelaTekst = pozycje.map(p => `${p.nr}. ${p.opis} — ${String(p.ilosc).replace('.',',')} ${p.jm}`).join('\\n');\nreturn [{ json: { tabelaHtml, tabelaTekst } }];"
+      },
+      "id": "node-01-buduj-tabele",
+      "name": "Zbuduj tabele pozycji",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT o.zapytanie_id, o.dostawca_id, d.nazwa AS dostawca_nazwa, d.email AS dostawca_email, z.budowa, z.termin FROM odbiorcy o JOIN dostawcy d ON d.id = o.dostawca_id JOIN zapytania z ON z.id = o.zapytanie_id WHERE o.zapytanie_id=$1 AND o.wyslano IS NULL ORDER BY o.dostawca_id",
+        "options": {
+          "queryReplacement": "={{ $('Zajmij zlecenie (SZKIC->WYSYLANIE)').item.json.id }}"
+        }
+      },
+      "id": "node-01-select-odb",
+      "name": "Wybierz odbiorcow bez wyslania",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1320,
+        420
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "node-01-split",
+      "name": "Dla kazdego odbiorcy osobno",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "biuro@demo-budowa.test",
+        "toEmail": "={{ $json.dostawca_email }}",
+        "subject": "=[{{ $json.zapytanie_id }}] Zapytanie ofertowe: stal zbrojeniowa",
+        "emailFormat": "html",
+        "html": "=<p>Dzien dobry,</p>\n<p>Firma budowlana {{ $json.budowa }} prosi o oferte na ponizsze pozycje. Termin skladania ofert: <strong>{{ $json.termin }}</strong>.</p>\n{{ $('Zbuduj tabele pozycji').item.json.tabelaHtml }}\n<p>Prosimy o przeslanie oferty w odpowiedzi na ten mail (PDF, XLSX lub tresc).<br>Numer zapytania [{{ $json.zapytanie_id }}] prosimy zostawic w temacie.</p>\n<p>DOKUMENT DEMONSTRACYJNY — system n8n-oferty-budowlane.</p>",
+        "options": {}
+      },
+      "id": "node-01-send",
+      "name": "Wyslij mail do dostawcy",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        540
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "cred-smtp-greenmail",
+          "name": "SMTP GreenMail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE odbiorcy SET wyslano=now() WHERE zapytanie_id=$1 AND dostawca_id=$2",
+        "options": {
+          "queryReplacement": "={{ [$('Dla kazdego odbiorcy osobno').item.json.zapytanie_id, $('Dla kazdego odbiorcy osobno').item.json.dostawca_id] }}"
+        }
+      },
+      "id": "node-01-oznacz-wyslany",
+      "name": "Oznacz wyslano",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1980,
+        540
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE zapytania SET status='WYSLANE' WHERE id=$1 RETURNING id, status",
+        "options": {
+          "queryReplacement": "={{ $('Zajmij zlecenie (SZKIC->WYSYLANIE)').item.json.id }}"
+        }
+      },
+      "id": "node-01-final-status",
+      "name": "Status zapytania WYSLANE",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1760,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, zapytanie_id: $('Zajmij zlecenie (SZKIC->WYSYLANIE)').item.json.id, wyslano: $('Wybierz odbiorcow bez wyslania').all().length }) }}",
+        "options": {}
+      },
+      "id": "node-01-resp-ok",
+      "name": "Odpowiedz 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 01 Wysylka zapytania\n\nWebhook POST /zapytania/wyslij.\n\n1. **Zajmij zlecenie** — UPDATE z WHERE status='SZKIC' (alwaysOutputData=true). Brak wiersza → IF widzi pusty id → 409.\n2. **Pobierz pozycje** — raz, na podstawie id z Zajmij.\n3. **Buduj tabele** — zebrane raz, uzywane w kazdym mailu przez $('Zbuduj tabele pozycji').item.\n4. **Wybierz odbiorcow bez wyslania** — raz, 8 wierszy.\n5. **Split in Batches** — osobny mail per odbiorca, osobny wyslano=now().\n6. **Final status WYSLANE** po wyjsciu z petli (output 'done' SplitInBatches).",
+        "height": 300,
+        "width": 440
+      },
+      "id": "note-01-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        20
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook /zapytania/wyslij": {
+      "main": [
+        [
+          {
+            "node": "Zajmij zlecenie (SZKIC->WYSYLANIE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zajmij zlecenie (SZKIC->WYSYLANIE)": {
+      "main": [
+        [
+          {
+            "node": "Czy zapytanie bylo w SZKIC?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy zapytanie bylo w SZKIC?": {
+      "main": [
+        [
+          {
+            "node": "Pobierz pozycje zapytania",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Odpowiedz 409",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz pozycje zapytania": {
+      "main": [
+        [
+          {
+            "node": "Zbuduj tabele pozycji",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zbuduj tabele pozycji": {
+      "main": [
+        [
+          {
+            "node": "Wybierz odbiorcow bez wyslania",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wybierz odbiorcow bez wyslania": {
+      "main": [
+        [
+          {
+            "node": "Dla kazdego odbiorcy osobno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dla kazdego odbiorcy osobno": {
+      "main": [
+        [
+          {
+            "node": "Status zapytania WYSLANE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wyslij mail do dostawcy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyslij mail do dostawcy": {
+      "main": [
+        [
+          {
+            "node": "Oznacz wyslano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oznacz wyslano": {
+      "main": [
+        [
+          {
+            "node": "Dla kazdego odbiorcy osobno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status zapytania WYSLANE": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "00-bledy",
+    "executionTimeout": 60,
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "2",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

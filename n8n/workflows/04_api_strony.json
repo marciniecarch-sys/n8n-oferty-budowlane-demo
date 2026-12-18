@@ -1,0 +1,309 @@
+{
+  "id": "04-api-strony",
+  "name": "04 API strony (odczyt)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "zapytania/szczegoly",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-04-wh-szcz",
+      "name": "GET /zapytania/szczegoly",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "webhookId": "04-szczegoly-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT jsonb_build_object(\n  'zapytanie', (SELECT row_to_json(z) FROM (SELECT z.*, (SELECT jsonb_agg(row_to_json(p)) FROM pozycje p WHERE p.zapytanie_id = z.id) AS pozycje FROM zapytania z WHERE z.id = $1) z),\n  'odbiorcy', (SELECT jsonb_agg(row_to_json(o)) FROM (SELECT d.nazwa, d.email, o.wyslano, o.przypomniano, o.odpowiedziano FROM odbiorcy o JOIN dostawcy d ON d.id = o.dostawca_id WHERE o.zapytanie_id = $1 ORDER BY d.id) o),\n  'porownanie', (SELECT jsonb_agg(row_to_json(p)) FROM porownanie p WHERE p.zapytanie_id = $1),\n  'do_sprawdzenia', (SELECT jsonb_agg(row_to_json(x)) FROM (SELECT o.id, d.nazwa, o.zrodlo, o.powody, o.message_id, w.zalacznik_nazwa FROM oferty o JOIN dostawcy d ON d.id = o.dostawca_id LEFT JOIN wiadomosci w ON w.message_id = o.message_id WHERE o.zapytanie_id = $1 AND o.aktualna AND o.status = 'DO_SPRAWDZENIA') x),\n  'niedopasowane', (SELECT jsonb_agg(row_to_json(w)) FROM (SELECT message_id, nadawca, temat, typ, otrzymano FROM wiadomosci WHERE typ = 'NIEDOPASOWANA' ORDER BY otrzymano DESC LIMIT 20) w),\n  'dziennik', (SELECT jsonb_agg(row_to_json(l)) FROM (SELECT czas, workflow, poziom, opis FROM log_zdarzen ORDER BY czas DESC LIMIT 50) l),\n  'teraz', (SELECT teraz())\n) AS wynik",
+        "options": {
+          "queryReplacement": "={{ $json.query.id || 'ZAP-001' }}"
+        }
+      },
+      "id": "node-04-q-szcz",
+      "name": "Pobierz szczegoly zapytania",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        200
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.wynik }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-04-r-szcz",
+      "name": "Odpowiedz JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "oferty/dokument",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-04-wh-dok",
+      "name": "GET /oferty/dokument",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ],
+      "webhookId": "04-dokument-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT w.zalacznik_nazwa, w.zalacznik_base64, CASE WHEN lower(w.zalacznik_nazwa) LIKE '%.pdf' THEN 'application/pdf' WHEN lower(w.zalacznik_nazwa) LIKE '%.xlsx' THEN 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' WHEN lower(w.zalacznik_nazwa) LIKE '%.xls' THEN 'application/vnd.ms-excel' ELSE 'application/octet-stream' END AS content_type\nFROM oferty o JOIN wiadomosci w ON w.message_id = o.message_id WHERE o.id = $1 AND w.zalacznik_base64 IS NOT NULL",
+        "options": {
+          "queryReplacement": "={{ $json.query.id }}"
+        }
+      },
+      "id": "node-04-q-dok",
+      "name": "Pobierz zalacznik oferty",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        400
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Zwroc binary z poprawnym Content-Type. Dostarcza zalacznik oferty do UI.\nconst j = $json;\nif (!j.zalacznik_base64) {\n  return { json: { brak: true } };\n}\nreturn {\n  json: { nazwa: j.zalacznik_nazwa, content_type: j.content_type },\n  binary: {\n    data: {\n      data: j.zalacznik_base64,\n      mimeType: j.content_type,\n      fileName: j.zalacznik_nazwa || 'zalacznik.bin'\n    }\n  }\n};"
+      },
+      "id": "node-04-buduj-binary",
+      "name": "Zbuduj binary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "binary",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "={{ $json.content_type || 'application/octet-stream' }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-04-r-dok",
+      "name": "Odpowiedz binary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "demo/status",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-04-wh-status",
+      "name": "GET /demo/status",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        600
+      ],
+      "webhookId": "04-status-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT jsonb_build_object(\n  'tryb_ai', COALESCE((SELECT wartosc FROM ustawienia WHERE klucz='tryb_ai'), 'demo'),\n  'ai_base_url', COALESCE((SELECT wartosc FROM ustawienia WHERE klucz='ai_base_url'), 'http://mock-ai:8000/v1'),\n  'ai_model', COALESCE((SELECT wartosc FROM ustawienia WHERE klucz='ai_model'), 'demo-mock'),\n  'dni_przesuniecia', COALESCE((SELECT wartosc::int FROM ustawienia WHERE klucz='dni_przesuniecia'), 0),\n  'wirtualna_data', teraz()::date,\n  'teraz', teraz()\n) AS wynik",
+        "options": {}
+      },
+      "id": "node-04-q-status",
+      "name": "Pobierz status demo",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        600
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.wynik }}",
+        "options": {}
+      },
+      "id": "node-04-r-status",
+      "name": "Odpowiedz status",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 04 API strony (odczyt)\n\nTrzy webhooki GET:\n- `/zapytania/szczegoly?id=ZAP-001` — jeden multi-query pakuje caly stan (zapytanie, odbiorcy, porownanie, do_sprawdzenia, niedopasowane, dziennik). Strona odswieza co 2 s.\n- `/oferty/dokument?id=N` — zwraca zalacznik PDF/XLSX jako binary z poprawnym Content-Type.\n- `/demo/status` — tryb AI + wirtualna data.\n\nWszystko odczyt — bez UPDATE/INSERT. Modyfikacje sa w workflow 01, 02, 05, 06.",
+        "height": 260,
+        "width": 440
+      },
+      "id": "note-04-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -60
+      ]
+    }
+  ],
+  "connections": {
+    "GET /zapytania/szczegoly": {
+      "main": [
+        [
+          {
+            "node": "Pobierz szczegoly zapytania",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz szczegoly zapytania": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /oferty/dokument": {
+      "main": [
+        [
+          {
+            "node": "Pobierz zalacznik oferty",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz zalacznik oferty": {
+      "main": [
+        [
+          {
+            "node": "Zbuduj binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zbuduj binary": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /demo/status": {
+      "main": [
+        [
+          {
+            "node": "Pobierz status demo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pobierz status demo": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "00-bledy",
+    "executionTimeout": 30,
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

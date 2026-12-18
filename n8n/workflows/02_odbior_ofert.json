@@ -1,0 +1,632 @@
+{
+  "id": "02-odbior-ofert",
+  "name": "02 Odbior ofert (serce)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "format": "resolved",
+        "downloadAttachments": true,
+        "options": {
+          "forceReconnect": 1
+        }
+      },
+      "id": "node-02-imap",
+      "name": "Nowy mail IMAP",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ],
+      "credentials": {
+        "imap": {
+          "id": "cred-imap-biuro",
+          "name": "IMAP biuro"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Wyciaga nagłówki i strukture maila do dalszego uzycia.\nconst j = $json;\nconst h = j.headers || {};\nfunction cleanId(s) { return (s || '').toString().replace(/^Message-ID:\\s*/i, '').replace(/^In-Reply-To:\\s*/i, '').replace(/[<>]/g, '').trim(); }\nconst msgId = cleanId(j.messageId || h['message-id'] || '') || `missing-${Date.now()}-${Math.random()}`;\nconst inReplyTo = cleanId(j.inReplyTo || h['in-reply-to'] || '') || null;\nlet autoSubRaw = (j.autoSubmitted || h['auto-submitted'] || '').toString();\nautoSubRaw = autoSubRaw.replace(/^Auto-Submitted:\\s*/i, '').trim().toLowerCase();\nconst autoSub = autoSubRaw;\n// from moze byc string albo {value:[{address, name}]}\nlet fromEmail = '';\nif (typeof j.from === 'string') {\n  const m = j.from.match(/<([^>]+)>/); fromEmail = (m ? m[1] : j.from).toLowerCase().trim();\n} else if (j.from && j.from.value && j.from.value[0] && j.from.value[0].address) {\n  fromEmail = j.from.value[0].address.toLowerCase().trim();\n}\nconst subject = (j.subject || '').toString();\nconst bodyText = (j.text || j.textAsHtml || '').toString();\n// Zalaczniki: sprobuj z $json.attachments, potem z $binary (klucze attachment_N)\nlet attachments = [];\nif (Array.isArray(j.attachments) && j.attachments.length) {\n  attachments = j.attachments.map(a => ({ filename: a.filename || 'zalacznik.bin', contentType: a.contentType || 'application/octet-stream', size: a.size || 0 }));\n}\nif (!attachments.length && $binary) {\n  for (const k of Object.keys($binary)) {\n    const b = $binary[k];\n    if (b && b.fileName) {\n      attachments.push({ filename: b.fileName, contentType: b.mimeType || 'application/octet-stream', size: b.fileSize || 0 });\n    }\n  }\n}\nreturn {\n  json: { message_id: msgId, in_reply_to: inReplyTo, auto_submitted: autoSub, from_email: fromEmail, subject, body_text: bodyText, attachments },\n  binary: $binary || {}\n};"
+      },
+      "id": "node-02-wyciagnij",
+      "name": "Wyciagnij naglowki + body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO wiadomosci (message_id, zapytanie_id, dostawca_id, nadawca, temat, tresc, typ, zalacznik_nazwa, zalacznik_base64) VALUES ($1, NULL, NULL, $2, $3, $4, 'NIEDOPASOWANA', $5, NULL) ON CONFLICT (message_id) DO NOTHING RETURNING message_id",
+        "options": {
+          "queryReplacement": "={{ [$json.message_id, $json.from_email, $json.subject, $json.body_text, ($json.attachments[0] && $json.attachments[0].filename) || null] }}"
+        }
+      },
+      "id": "node-02-insert-dedup",
+      "name": "INSERT ON CONFLICT (dedup Message-ID)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        400
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-dedup",
+              "leftValue": "={{ String($json.message_id || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-02-if-dedup",
+      "name": "Czy duplikat?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        400
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "node-02-koniec-dedup",
+      "name": "Koniec (duplikat)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-auto",
+              "leftValue": "={{ $('Wyciagnij naglowki + body').item.json.auto_submitted }}",
+              "rightValue": "no",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            },
+            {
+              "id": "c-auto2",
+              "leftValue": "={{ $('Wyciagnij naglowki + body').item.json.auto_submitted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-02-if-auto",
+      "name": "Czy autoodpowiedz?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE wiadomosci SET typ='AUTOODPOWIEDZ' WHERE message_id=$1",
+        "options": {
+          "queryReplacement": "={{ $('Wyciagnij naglowki + body').item.json.message_id }}"
+        }
+      },
+      "id": "node-02-oznacz-auto",
+      "name": "Oznacz AUTOODPOWIEDZ",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1320,
+        360
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Dopasowanie: regex [ZAP-NNN] w temacie (dane z Wyciagnij naglowki + body).\nconst wy = $('Wyciagnij naglowki + body').item.json;\nconst subject = wy.subject || '';\nconst m = subject.match(/ZAP-(\\d{3})/i);\nconst zapFromSubject = m ? `ZAP-${m[1]}` : null;\nreturn { json: { message_id: wy.message_id, from_email: wy.from_email, subject, body_text: wy.body_text, attachments: wy.attachments, auto_submitted: wy.auto_submitted, zap_from_subject: zapFromSubject } };"
+      },
+      "id": "node-02-regex",
+      "name": "Wyciagnij ZAP z tematu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH kandydat AS (\n  SELECT CASE WHEN COALESCE(NULLIF($2::text,''),'') <> '' THEN $2::text ELSE (\n    SELECT z.id FROM zapytania z\n    JOIN odbiorcy o ON o.zapytanie_id = z.id\n    JOIN dostawcy d ON d.id = o.dostawca_id\n    WHERE z.status = 'WYSLANE' AND lower(d.email) = lower($1)\n    GROUP BY z.id LIMIT 2\n  ) END AS zap_id\n), dopasowanie AS (\n  SELECT k.zap_id, d.id AS dostawca_id, d.nazwa AS dostawca_nazwa\n  FROM kandydat k\n  JOIN zapytania z ON z.id = k.zap_id AND z.status IN ('WYSLANE','ZAMKNIETE')\n  JOIN odbiorcy o ON o.zapytanie_id = z.id\n  JOIN dostawcy d ON d.id = o.dostawca_id AND lower(d.email) = lower($1)\n  LIMIT 1\n)\nSELECT COALESCE((SELECT zap_id FROM dopasowanie), (SELECT zap_id FROM kandydat)) AS zap_id,\n       (SELECT dostawca_id FROM dopasowanie) AS dostawca_id,\n       (SELECT dostawca_nazwa FROM dopasowanie) AS dostawca_nazwa",
+        "options": {
+          "queryReplacement": "={{ [$json.from_email, $json.zap_from_subject || null] }}"
+        }
+      },
+      "id": "node-02-dopasuj",
+      "name": "Dopasuj do zapytania i dostawcy",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1540,
+        560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-match",
+              "leftValue": "={{ String($json.zap_id || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            },
+            {
+              "id": "c-match2",
+              "leftValue": "={{ String($json.dostawca_id || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "id": "node-02-if-nd",
+      "name": "Brak dopasowania?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE wiadomosci SET typ='NIEDOPASOWANA' WHERE message_id=$1",
+        "options": {
+          "queryReplacement": "={{ $('Wyciagnij naglowki + body').item.json.message_id }}"
+        }
+      },
+      "id": "node-02-oznacz-nd",
+      "name": "Oznacz NIEDOPASOWANA",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1980,
+        440
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Klasyfikacja zrodla + ekstrakcja tekstu. Dla PDF/XLSX dolaczamy subject i filename\n// zeby mock-ai mogl rozpoznac po numerze oferty (OF/SM/114 itp.).\nconst wy = $('Wyciagnij naglowki + body').item.json;\nconst dop = $('Dopasuj do zapytania i dostawcy').item.json;\nconst att = wy.attachments || [];\nconst pierwszy = att[0] || null;\nlet zrodlo = 'TRESC';\nif (pierwszy) {\n  const n = (pierwszy.filename || '').toLowerCase();\n  if (n.endsWith('.pdf')) zrodlo = 'PDF';\n  else if (n.endsWith('.xlsx') || n.endsWith('.xls')) zrodlo = 'XLSX';\n  else if (n.endsWith('.txt')) zrodlo = 'TRESC';\n}\n// Normalizacja numeru oferty: zarowno 'OF/HB/205' (w subject) jak i 'OF-HB-205' (w filename)\n// konwertujemy do kanonicznej postaci 'OF/HB/205' ktora mock-ai rozpoznaje.\nconst reNrOferty = /OF[\\/_-]([A-Z]{2})[\\/_-](\\d{3})/i;\nconst parts = [];\nif (wy.subject) parts.push(wy.subject);\nif (pierwszy && pierwszy.filename) parts.push(pierwszy.filename);\nif (wy.body_text) parts.push(wy.body_text);\nlet tekst = parts.join('\\n\\n');\nconst m = tekst.match(reNrOferty);\nif (m) {\n  const canonical = `OF/${m[1].toUpperCase()}/${m[2]}`;\n  tekst = canonical + '\\n' + tekst;\n}\nconst body_len = (wy.body_text || '').replace(/\\s+/g, '').length;\nconst isScanFilename = pierwszy && (pierwszy.filename || '').toLowerCase().includes('skan');\nif (zrodlo === 'PDF' && (isScanFilename || (body_len < 20 && !m))) {\n  return { json: { ...wy, dopasowanie: dop, zrodlo: 'SKAN', tekst_do_ai: '' } };\n}\nreturn { json: { ...wy, dopasowanie: dop, zrodlo, tekst_do_ai: tekst } };"
+      },
+      "id": "node-02-klasyf",
+      "name": "Klasyfikuj zrodlo + przygotuj tekst",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-skan",
+              "leftValue": "={{ String($json.zrodlo || '') }}",
+              "rightValue": "SKAN",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-02-if-skan",
+      "name": "Czy skan?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mock-ai:8000/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'demo-mock', temperature: 0, response_format: {type: 'json_object'}, messages: [ { role: 'system', content: 'Wyciagasz dane z oferty handlowej do JSON zgodnego ze schematem.' }, { role: 'user', content: $json.tekst_do_ai || '' } ] }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "node-02-ai",
+      "name": "AI: tekst -> JSON",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Walidacja odpowiedzi AI + zbieranie powodow do rewizji.\n// Nie modyfikujemy cen — tylko flagujemy. Obliczenia robi SQL.\nconst klas = $('Klasyfikuj zrodlo + przygotuj tekst').item.json;\nconst aiRaw = $json;\n// OpenAI-compat: content jest stringiem JSON w choices[0].message.content\nlet parsed = null;\nconst powody = [];\nlet status = 'DO_SPRAWDZENIA';\ntry {\n  const content = aiRaw?.choices?.[0]?.message?.content;\n  parsed = typeof content === 'string' ? JSON.parse(content) : content;\n} catch (e) {\n  powody.push('AI zwrocilo nieparsowalny JSON');\n  parsed = null;\n}\nif (!parsed || typeof parsed !== 'object') {\n  powody.push('brak sensownej odpowiedzi AI');\n  return { json: { klas, parsed: null, powody, status, zrodlo: klas.zrodlo || 'TRESC' } };\n}\n// Schema check\nconst poz = Array.isArray(parsed.pozycje) ? parsed.pozycje : [];\nif (poz.length === 0) {\n  powody.push('oferta przyjeta ale brak pozycji - poza rankingiem');\n}\nfor (const p of poz) {\n  if (typeof p.cena !== 'number' || p.cena <= 0) powody.push(`poz.${p.nr}: brak lub zla cena`);\n  if (p.typ_ceny === 'BRUTTO') powody.push(`poz.${p.nr}: cena brutto - do sprawdzenia`);\n  if (p.typ_ceny === 'NIEZNANY') powody.push(`poz.${p.nr}: typ ceny nieznany - do sprawdzenia`);\n  // Pokrycie ceny w dokumencie: sprawdzamy tylko dla TRESC (body jest tekstem oferty).\n  // Dla PDF/XLSX nie mamy rzeczywistej ekstrakcji tekstu - ufamy odpowiedzi AI.\n  if (klas.zrodlo === 'TRESC') {\n    const tekstN = (klas.tekst_do_ai || '').replace(/[ \\u00A0]/g, '').replace(/,/g, '.');\n    const cenaN = String(p.cena).replace(',', '.');\n    const re = new RegExp('(^|[^0-9.])' + cenaN.replace(/\\./g, '\\\\.') + '([^0-9]|$)');\n    if (!re.test(tekstN)) powody.push(`poz.${p.nr}: cena bez pokrycia w dokumencie`);\n  }\n  if (p.nr && (p.nr < 1 || p.nr > 100)) powody.push(`poz.${p.nr}: numer pozycji poza zapytaniem`);\n}\nif (parsed.transport && parsed.transport.typ === 'BRUTTO') powody.push('transport brutto - do sprawdzenia');\nif (!parsed.transport || parsed.transport.kwota === null) powody.push('brak transportu - poza rankingiem jesli potrzebny');\n// Status: jesli zadnych powodow → GOTOWA, inaczej DO_SPRAWDZENIA.\nif (powody.length === 0) status = 'GOTOWA';\nreturn { json: { klas, parsed, powody, status, zrodlo: klas.zrodlo || 'TRESC' } };"
+      },
+      "id": "node-02-waliduj",
+      "name": "Waliduj JSON + oznacz powody",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH stara AS (\n  UPDATE oferty SET aktualna = false\n  WHERE zapytanie_id = $1 AND dostawca_id = $2 AND aktualna = true\n  RETURNING id\n), nowa AS (\n  INSERT INTO oferty (zapytanie_id, dostawca_id, message_id, aktualna, zrodlo, transport_kwota, transport_typ, transport_vat, termin_dostawy, waznosc, uwagi, status, powody)\n  VALUES ($1, $2, $3, true, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE(ARRAY(SELECT jsonb_array_elements_text($12::jsonb)), ARRAY[]::text[]))\n  RETURNING id\n), poz AS (\n  INSERT INTO oferta_pozycje (oferta_id, nr, cena, jm, typ_ceny, vat, cytat)\n  SELECT (SELECT id FROM nowa), (p->>'nr')::int, (p->>'cena')::numeric, p->>'jm', p->>'typ_ceny', NULLIF(p->>'vat','null')::numeric, p->>'cytat'\n  FROM jsonb_array_elements($13::jsonb) AS p\n  RETURNING oferta_id\n), upd_odb AS (\n  UPDATE odbiorcy SET odpowiedziano = now()\n  WHERE zapytanie_id = $1 AND dostawca_id = $2\n), upd_wiad AS (\n  UPDATE wiadomosci SET typ='OFERTA', zapytanie_id=$1, dostawca_id=$2\n  WHERE message_id=$3\n)\nSELECT id FROM nowa",
+        "options": {
+          "queryReplacement": "={{ [$json.klas.dopasowanie.zap_id, $json.klas.dopasowanie.dostawca_id, $json.klas.message_id, $json.zrodlo, $json.parsed?.transport?.kwota ?? null, $json.parsed?.transport?.typ || 'NIEZNANY', $json.parsed?.transport?.vat ?? null, $json.parsed?.termin_dostawy || null, $json.parsed?.waznosc || null, $json.parsed?.uwagi || null, $json.status, JSON.stringify($json.powody), JSON.stringify($json.parsed?.pozycje || [])] }}"
+        }
+      },
+      "id": "node-02-zapis",
+      "name": "Zapisz oferte (1 transakcja)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        2860,
+        760
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH stara AS (\n  UPDATE oferty SET aktualna = false\n  WHERE zapytanie_id = $1 AND dostawca_id = $2 AND aktualna = true\n), nowa AS (\n  INSERT INTO oferty (zapytanie_id, dostawca_id, message_id, aktualna, zrodlo, transport_typ, status, powody)\n  VALUES ($1, $2, $3, true, 'SKAN', 'NIEZNANY', 'DO_SPRAWDZENIA', ARRAY['skan - do recznego sprawdzenia'])\n  RETURNING id\n), upd_odb AS (\n  UPDATE odbiorcy SET odpowiedziano = now() WHERE zapytanie_id = $1 AND dostawca_id = $2\n), upd_wiad AS (\n  UPDATE wiadomosci SET typ='OFERTA', zapytanie_id=$1, dostawca_id=$2 WHERE message_id=$3\n)\nSELECT id FROM nowa",
+        "options": {
+          "queryReplacement": "={{ [$json.dopasowanie.zap_id, $json.dopasowanie.dostawca_id, $json.message_id] }}"
+        }
+      },
+      "id": "node-02-zapis-skan",
+      "name": "Zapisz skan (DO_SPRAWDZENIA)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        2420,
+        560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE wiadomosci SET zalacznik_base64 = $1 WHERE message_id = $2",
+        "options": {
+          "queryReplacement": "={{ [(Object.values($binary || {})[0] && Object.values($binary || {})[0].data) || null, $('Wyciagnij naglowki + body').item.json.message_id] }}"
+        }
+      },
+      "id": "node-02-zapis-zal",
+      "name": "Zapisz zalacznik (base64)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        600
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 02 Odbior ofert (serce projektu)\n\nKrok po kroku:\n1. **IMAP Trigger** — Format: Resolved, Download Attachments: true. Odczytuje naglowki (Auto-Submitted, Message-ID, In-Reply-To) przez mailparser.\n2. **Dedup** — INSERT ON CONFLICT (message_id) DO NOTHING. Brak wiersza = duplikat.\n3. **Autoodpowiedz** — naglowek Auto-Submitted != 'no' i niepusty → typ='AUTOODPOWIEDZ', nie licze jako odpowiedz.\n4. **Dopasowanie** — regex [ZAP-NNN] w temacie, fallback: nadawca na liscie odbiorcow dokladnie jednego otwartego zapytania (query SQL).\n5. **Klasyfikacja zrodla** — PDF/XLSX/TRESC; PDF < 20 znakow tekstu → SKAN, pomija AI.\n6. **AI** — HTTP Request do {{$env.AI_BASE_URL}}/chat/completions (mock-ai albo prawdziwy model).\n7. **Walidacja** — schema, pokrycie ceny w dokumencie (zabezpieczenie przed halucynacja AI), brutto/netto, jednostki.\n8. **Zapis** — jedna transakcja: stara.aktualna=false, nowa oferta, pozycje, update odbiorcy, update wiadomosci.\n\nObliczenia robi SQL przez widok `porownanie`, nie AI.",
+        "height": 500,
+        "width": 550
+      },
+      "id": "note-02-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -200
+      ]
+    }
+  ],
+  "connections": {
+    "Nowy mail IMAP": {
+      "main": [
+        [
+          {
+            "node": "Wyciagnij naglowki + body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyciagnij naglowki + body": {
+      "main": [
+        [
+          {
+            "node": "INSERT ON CONFLICT (dedup Message-ID)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Zapisz zalacznik (base64)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INSERT ON CONFLICT (dedup Message-ID)": {
+      "main": [
+        [
+          {
+            "node": "Czy duplikat?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy duplikat?": {
+      "main": [
+        [
+          {
+            "node": "Koniec (duplikat)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Czy autoodpowiedz?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy autoodpowiedz?": {
+      "main": [
+        [
+          {
+            "node": "Oznacz AUTOODPOWIEDZ",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wyciagnij ZAP z tematu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wyciagnij ZAP z tematu": {
+      "main": [
+        [
+          {
+            "node": "Dopasuj do zapytania i dostawcy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dopasuj do zapytania i dostawcy": {
+      "main": [
+        [
+          {
+            "node": "Brak dopasowania?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brak dopasowania?": {
+      "main": [
+        [
+          {
+            "node": "Oznacz NIEDOPASOWANA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Klasyfikuj zrodlo + przygotuj tekst",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Klasyfikuj zrodlo + przygotuj tekst": {
+      "main": [
+        [
+          {
+            "node": "Czy skan?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy skan?": {
+      "main": [
+        [
+          {
+            "node": "Zapisz skan (DO_SPRAWDZENIA)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI: tekst -> JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: tekst -> JSON": {
+      "main": [
+        [
+          {
+            "node": "Waliduj JSON + oznacz powody",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Waliduj JSON + oznacz powody": {
+      "main": [
+        [
+          {
+            "node": "Zapisz oferte (1 transakcja)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "00-bledy",
+    "executionTimeout": 120,
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -1,0 +1,76 @@
+name: testy end-to-end
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+
+  skan-sekretow:
+    name: Skan sekretów (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Uruchom gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "true"
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+  testy-end-to-end:
+    name: Testy end-to-end (docker compose)
+    runs-on: ubuntu-latest
+    needs: skan-sekretow
+    timeout-minutes: 30
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v4
+
+      - name: Pokaz wersje Dockera
+        run: |
+          docker --version
+          docker compose version
+
+      - name: Przebuduj obrazy lokalne
+        run: docker compose build --pull
+
+      - name: Uruchom testy end-to-end
+        run: |
+          docker compose --profile testy up \
+            --abort-on-container-exit \
+            --exit-code-from testy
+
+      - name: Zbierz logi kontenerow (zawsze)
+        if: always()
+        run: |
+          mkdir -p logi
+          for s in postgres greenmail n8n mock-ai symulator web testy; do
+            docker compose logs --no-color "$s" > "logi/${s}.log" 2>&1 || true
+          done
+
+      - name: Zalacz logi jako artefakt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logi-kontenerow
+          path: logi/
+          retention-days: 7
+
+      - name: Posprzataj kontenery
+        if: always()
+        run: docker compose --profile testy down -v

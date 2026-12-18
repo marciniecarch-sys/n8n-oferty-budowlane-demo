@@ -1,0 +1,213 @@
+# docker-compose.yml
+# Demo "Zbieracz ofert budowlanych" na n8n.
+# Uruchomienie: docker compose up -d
+# Plik .env jest opcjonalny — wszystkie wartości domyślne podane niżej.
+
+name: oferty-budowlane
+
+networks:
+  siec_oferty:
+    name: siec_oferty
+
+volumes:
+  dane_postgres:
+    name: dane_postgres
+  dane_n8n:
+    name: dane_n8n
+  dane_greenmail:
+    name: dane_greenmail
+
+services:
+
+  # ---------- Baza danych ----------
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    networks: [siec_oferty]
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-postgres-demo}
+      POSTGRES_DB: postgres
+    volumes:
+      - dane_postgres:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------- Lokalna poczta (SMTP+IMAP+API) ----------
+  greenmail:
+    image: greenmail/standalone:2.1.18
+    container_name: greenmail
+    networks: [siec_oferty]
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.auth.disabled
+        -Dgreenmail.verbose
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/3025 && exec 4<>/dev/tcp/localhost/3143"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - dane_greenmail:/root
+    restart: unless-stopped
+
+  # ---------- n8n: cała logika workflow ----------
+  n8n:
+    image: n8nio/n8n:3.4.4
+    container_name: n8n
+    networks: [siec_oferty]
+    user: "node"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      greenmail:
+        condition: service_healthy
+    environment:
+      # Baza
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${N8N_DB_USER:-n8n}
+      DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:-n8n-demo}
+      # Właściciel instancji (demo, tylko lokalnie)
+      N8N_INSTANCE_OWNER_MANAGED_BY_ENV: "true"
+      N8N_INSTANCE_OWNER_EMAIL: ${N8N_OWNER_EMAIL:-demo@demo-budowa.test}
+      N8N_INSTANCE_OWNER_FIRST_NAME: ${N8N_OWNER_FIRST_NAME:-Demo}
+      N8N_INSTANCE_OWNER_LAST_NAME: ${N8N_OWNER_LAST_NAME:-User}
+      # Hash bcrypt hasła "demo-haslo-tylko-lokalnie" ($ zescapowane jako $$ w YAML)
+      N8N_INSTANCE_OWNER_PASSWORD_HASH: "$$2b$$10$$3ez7HA2nXwhrvdhh3lxuNOUe/.pW3w8xpRB3kWNpP1GBzjkQpmKfO"
+      # Klucz szyfrujący (jawny — tylko do demo lokalnego)
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-demo-klucz-tylko-lokalnie-32-bajty}
+      # Adresy i webhooki
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://n8n:5678/
+      N8N_EDITOR_BASE_URL: http://localhost:${PORT_N8N:-5678}/
+      # Telemetria i diagnostyka — wyciszamy w demo
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_HIRING_BANNER_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      # Strefa czasowa
+      GENERIC_TIMEZONE: Europe/Warsaw
+      TZ: Europe/Warsaw
+      # Dostęp do AI (atrapa lub własny model)
+      AI_BASE_URL: ${AI_BASE_URL:-http://mock-ai:8000/v1}
+      AI_MODEL: ${AI_MODEL:-demo}
+    volumes:
+      - dane_n8n:/home/node/.n8n
+      - ./n8n/start.sh:/opt/start.sh:ro
+      - ./n8n/workflows:/demo/workflows:ro
+      - ./n8n/credentials:/demo/credentials:ro
+    entrypoint: ["/bin/sh", "/opt/start.sh"]
+    ports:
+      - "127.0.0.1:${PORT_N8N:-5678}:5678"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5678/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------- Atrapa modelu AI (API zgodne z OpenAI) ----------
+  mock-ai:
+    build:
+      context: ./mock-ai
+    image: oferty-mock-ai:local
+    container_name: mock-ai
+    networks: [siec_oferty]
+    environment:
+      MOCK_AI_PORT: "8000"
+      MOCK_AI_FAILURE_MODE: "${MOCK_AI_FAILURE_MODE:-}"
+    restart: unless-stopped
+
+  # ---------- Symulator ośmiu hurtowni ----------
+  symulator:
+    build:
+      context: ./symulator
+    image: oferty-symulator:local
+    container_name: symulator
+    networks: [siec_oferty]
+    depends_on:
+      greenmail:
+        condition: service_healthy
+      n8n:
+        condition: service_healthy
+    environment:
+      GREENMAIL_HOST: greenmail
+      SMTP_HOST: greenmail
+      SMTP_PORT: "3025"
+      IMAP_HOST: greenmail
+      IMAP_PORT: "3143"
+      SYMULATOR_POLL_SEKUNDY: "${SYMULATOR_POLL_SEKUNDY:-2}"
+      SYMULATOR_OPOZNIENIE: "${SYMULATOR_OPOZNIENIE:-}"
+      NADAWCA_BIURA: ${NADAWCA_BIURA:-biuro@demo-budowa.test}
+      OFERTA_DIR: /dane/oferty
+      SCENARIUSZE: /app/scenariusze.yml
+    volumes:
+      - ./dane:/dane:ro
+      - ./dane/oferty:/dane/oferty:ro
+    restart: unless-stopped
+
+  # ---------- Strona demo (nginx + /api proxy do n8n) ----------
+  web:
+    image: nginx:1.27-alpine
+    container_name: web
+    networks: [siec_oferty]
+    depends_on:
+      n8n:
+        condition: service_healthy
+    volumes:
+      - ./web/public:/usr/share/nginx/html:ro
+      - ./web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:${PORT_WEB:-8090}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ---------- Testy end-to-end (nie startują domyślnie) ----------
+  testy:
+    profiles: ["testy"]
+    build:
+      context: ./testy
+    image: oferty-testy:local
+    container_name: testy
+    networks: [siec_oferty]
+    depends_on:
+      web:
+        condition: service_healthy
+      n8n:
+        condition: service_healthy
+      greenmail:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      mock-ai:
+        condition: service_started
+      symulator:
+        condition: service_started
+    environment:
+      WEB_URL: http://web:80
+      N8N_URL: http://n8n:5678
+      GREENMAIL_API: http://greenmail:8080
+      PGHOST: postgres
+      PGUSER: ${OFERTY_DB_USER:-oferty}
+      PGPASSWORD: ${OFERTY_DB_PASSWORD:-oferty-demo}
+      PGDATABASE: oferty
+      SYMULATOR_OPOZNIENIE: "0"

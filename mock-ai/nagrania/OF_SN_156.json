@@ -1,0 +1,11 @@
+{
+  "pozycje": [
+    {"nr": 1, "cena": 3120, "jm": "t", "typ_ceny": "NETTO", "vat": null, "cytat": "Pręt żebrowany B500SP fi 12: 3120 zł/t netto"},
+    {"nr": 2, "cena": 3260, "jm": "t", "typ_ceny": "NETTO", "vat": null, "cytat": "Pręt żebrowany B500SP fi 8: 3260 zł/t netto"},
+    {"nr": 3, "cena": 75, "jm": "szt", "typ_ceny": "NETTO", "vat": null, "cytat": "Siatka zbrojeniowa fi 6 15x15: 75 zł/szt netto"}
+  ],
+  "transport": {"kwota": 0, "typ": "NETTO", "vat": null},
+  "termin_dostawy": "7 dni roboczych",
+  "waznosc": "14 dni",
+  "uwagi": null
+}

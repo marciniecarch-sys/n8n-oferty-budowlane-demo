@@ -1,0 +1,107 @@
+{
+  "id": "00-bledy",
+  "name": "00 Obsluga bledow",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "node-00-error-trigger",
+      "name": "Trigger bledu",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Wyciaga workflow + opis bledu z $json error trigger.\n// $json ma strukture: { execution: {...}, workflow: {name, id}, trigger: {...}, lastNodeExecuted, message }\nconst wf = $json.workflow || {};\nconst err = $json.execution?.error || {};\nreturn {\n  workflow: wf.name || wf.id || 'nieznany',\n  poziom: 'BLAD',\n  opis: (err.message || $json.message || 'Blad bez opisu') + ' | wezel: ' + ($json.execution?.lastNodeExecuted || 'nieznany')\n};"
+      },
+      "id": "node-00-formatuj",
+      "name": "Formatuj blad",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO log_zdarzen (workflow, poziom, opis) VALUES ($1, $2, $3) RETURNING id",
+        "options": {
+          "queryReplacement": "={{ $json.workflow }},={{ $json.poziom }},={{ $json.opis }}"
+        }
+      },
+      "id": "node-00-insert-log",
+      "name": "Zapisz do log_zdarzen",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        680,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 00 Obsluga bledow\n\nPodpiety do wszystkich pozostalych workflow jako `errorWorkflow`.\nKazdy wyjatek w workflow 01-06 trafia tutaj i ladowany jest do tabeli `log_zdarzen`, ktora strona czyta i pokazuje w sekcji \"Dziennik\".\n\nRekruter zobaczy to pierwsze: profesjonalne demo zawsze loguje bledy w jednym miejscu, nie w konsoli.",
+        "height": 220,
+        "width": 420
+      },
+      "id": "note-00-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        220,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "Trigger bledu": {
+      "main": [
+        [
+          {
+            "node": "Formatuj blad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatuj blad": {
+      "main": [
+        [
+          {
+            "node": "Zapisz do log_zdarzen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionTimeout": 60,
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

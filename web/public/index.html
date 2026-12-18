@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Zbieracz ofert budowlanych</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a href="#zapytanie" class="skip-link">Przejdź do treści</a>
+
+  <header class="nagl" role="banner">
+    <div class="nagl-row">
+      <h1 class="nagl-tytul">Zbieracz ofert budowlanych</h1>
+      <div class="nagl-prawy">
+        <span class="nagl-data" aria-live="polite">
+          <span class="etykieta">Data demo:</span>
+          <time id="wirtualna-data" datetime="">—</time>
+        </span>
+        <div class="nagl-przyciski">
+          <button type="button" id="btn-nastepny-dzien" class="btn btn-wtor">Następny dzień</button>
+          <button type="button" id="btn-reset" class="btn btn-wtor">Zacznij od nowa</button>
+        </div>
+      </div>
+    </div>
+    <div class="baner-demo" role="note" aria-label="Informacja o trybie demo">
+      <strong>Tryb demo:</strong> odpowiedzi AI są nagrane. Reszta działa naprawdę: poczta, odczyt plików,
+      kontrola, baza, przypomnienia. Podłącz własny model, żeby testować nowe dokumenty.
+    </div>
+  </header>
+
+  <main>
+    <!-- SEKCJA: ZAPYTANIE -->
+    <section id="zapytanie" class="karta" aria-labelledby="zapytanie-naglowek">
+      <div class="karta-naglowek">
+        <h2 id="zapytanie-naglowek">Zapytanie <span id="zapytanie-id">ZAP-001</span></h2>
+        <div class="karta-meta">
+          <span><span class="etykieta">Budowa:</span> <span id="zapytanie-budowa">—</span></span>
+          <span><span class="etykieta">Termin:</span> <time id="zapytanie-termin">—</time></span>
+          <span><span class="etykieta">Status:</span> <span id="zapytanie-status">—</span></span>
+        </div>
+      </div>
+      <div class="tabela-wrap">
+        <table class="tabela" aria-label="Pozycje zapytania">
+          <thead>
+            <tr>
+              <th scope="col" class="col-nr">Nr</th>
+              <th scope="col">Pozycja</th>
+              <th scope="col" class="col-liczba">Ilość</th>
+              <th scope="col" class="col-jm">Jm</th>
+            </tr>
+          </thead>
+          <tbody id="pozycje-tbody"></tbody>
+        </table>
+      </div>
+      <div class="akcje">
+        <button type="button" id="btn-wyslij" class="btn btn-prim">Wyślij zapytanie</button>
+        <span id="wyslij-info" class="info" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <!-- SEKCJA: ODBIORCY -->
+    <section class="karta" aria-labelledby="odbiorcy-naglowek">
+      <div class="karta-naglowek">
+        <h2 id="odbiorcy-naglowek">Odbiorcy</h2>
+        <p class="karta-opis">Stan wysyłki, odpowiedzi i przypomnień dla ośmiu hurtowni.</p>
+      </div>
+      <div class="tabela-wrap">
+        <table class="tabela" aria-label="Odbiorcy zapytania">
+          <thead>
+            <tr>
+              <th scope="col">Firma</th>
+              <th scope="col">Status</th>
+              <th scope="col">Wysłano</th>
+              <th scope="col">Przypomniano</th>
+              <th scope="col">Odpowiedź</th>
+            </tr>
+          </thead>
+          <tbody id="odbiorcy-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SEKCJA: PORÓWNANIE -->
+    <section class="karta" aria-labelledby="porownanie-naglowek">
+      <div class="karta-naglowek">
+        <h2 id="porownanie-naglowek">Porównanie</h2>
+        <p class="karta-opis">Ranking kompletnych ofert w cenach netto, porównywalnych z pozycjami zapytania.</p>
+      </div>
+      <div class="tabela-wrap">
+        <table class="tabela tabela-ranking" aria-label="Ranking kompletnych ofert">
+          <thead>
+            <tr>
+              <th scope="col" class="col-nr">Miejsce</th>
+              <th scope="col">Firma</th>
+              <th scope="col" class="col-liczba">Towar netto</th>
+              <th scope="col" class="col-liczba">Transport</th>
+              <th scope="col" class="col-liczba">Razem netto</th>
+            </tr>
+          </thead>
+          <tbody id="ranking-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 class="pod-naglowek">Oferty niepełne lub do sprawdzenia</h3>
+      <div class="tabela-wrap">
+        <table class="tabela" aria-label="Oferty niepełne poza rankingiem">
+          <thead>
+            <tr>
+              <th scope="col">Firma</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="col-liczba">Towar netto</th>
+              <th scope="col" class="col-liczba">Transport</th>
+              <th scope="col">Braki</th>
+            </tr>
+          </thead>
+          <tbody id="niepelne-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SEKCJA: DO SPRAWDZENIA -->
+    <section class="karta" aria-labelledby="sprawdz-naglowek">
+      <div class="karta-naglowek">
+        <h2 id="sprawdz-naglowek">Do sprawdzenia</h2>
+        <p class="karta-opis">Oferty wymagające decyzji człowieka. Po lewej oryginał, po prawej dane do zatwierdzenia.</p>
+      </div>
+      <div id="sprawdz-lista" class="sprawdz-lista" aria-live="polite">
+        <p class="pusto" id="sprawdz-pusto">Brak ofert do sprawdzenia.</p>
+      </div>
+    </section>
+
+    <!-- SEKCJA: DZIENNIK -->
+    <section class="karta" aria-labelledby="dziennik-naglowek">
+      <div class="karta-naglowek">
+        <h2 id="dziennik-naglowek">Dziennik</h2>
+        <p class="karta-opis">
+          Ostatnie zdarzenia i niedopasowane wiadomości.
+          <a href="http://localhost:5678" target="_blank" rel="noopener">Otwórz n8n (localhost:5678)</a>
+        </p>
+      </div>
+
+      <h3 class="pod-naglowek">Zdarzenia</h3>
+      <div class="tabela-wrap">
+        <table class="tabela" aria-label="Dziennik zdarzeń">
+          <thead>
+            <tr>
+              <th scope="col" class="col-czas">Czas</th>
+              <th scope="col">Workflow</th>
+              <th scope="col">Poziom</th>
+              <th scope="col">Opis</th>
+            </tr>
+          </thead>
+          <tbody id="zdarzenia-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 class="pod-naglowek">Niedopasowane wiadomości</h3>
+      <div id="niedopasowane-lista" class="niedopasowane">
+        <p class="pusto" id="niedopasowane-pusto">Brak wiadomości niedopasowanych.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: podgląd oryginału -->
+  <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-tytul" hidden>
+    <div class="modal-okno">
+      <div class="modal-naglowek">
+        <h3 id="modal-tytul">Oryginał dokumentu</h3>
+        <button type="button" id="modal-zamknij" class="btn btn-wtor" aria-label="Zamknij podgląd (Esc)">Zamknij</button>
+      </div>
+      <div class="modal-tresc">
+        <iframe id="modal-iframe" title="Podgląd oryginału" src="about:blank"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <footer class="stopka" role="contentinfo">
+    <p>Demo lokalne. Odświeżanie co 2 s. <span id="ostatnie-odswiezenie" class="info"></span></p>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

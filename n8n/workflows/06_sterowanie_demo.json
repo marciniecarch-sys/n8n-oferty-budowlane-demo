@@ -1,0 +1,261 @@
+{
+  "id": "06-sterowanie-demo",
+  "name": "06 Sterowanie demo",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "demo/nastepny-dzien",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-06-wh-dzien",
+      "name": "POST /demo/nastepny-dzien",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        220
+      ],
+      "webhookId": "06-dzien-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ustawienia (klucz, wartosc) VALUES ('dni_przesuniecia', '1')\nON CONFLICT (klucz) DO UPDATE SET wartosc = (ustawienia.wartosc::int + 1)::text\nRETURNING klucz, wartosc::int AS wartosc",
+        "options": {}
+      },
+      "id": "node-06-q-dzien",
+      "name": "dni_przesuniecia + 1",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        220
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/przypomnienia-raport",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ zrodlo: 'nastepny-dzien' }) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-06-run-03",
+      "name": "Uruchom workflow 03 (przypomnienia + raport)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        220
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, dni_przesuniecia: $('dni_przesuniecia + 1').item.json.wartosc }) }}",
+        "options": {}
+      },
+      "id": "node-06-r-dzien",
+      "name": "Odpowiedz (nastepny dzien)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "demo/reset",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-06-wh-reset",
+      "name": "POST /demo/reset",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        500
+      ],
+      "webhookId": "06-reset-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "BEGIN;\nTRUNCATE TABLE oferta_pozycje, oferty, wiadomosci, odbiorcy, pozycje, zapytania RESTART IDENTITY CASCADE;\nTRUNCATE TABLE log_zdarzen RESTART IDENTITY;\nUPDATE ustawienia SET wartosc='0' WHERE klucz='dni_przesuniecia';\nINSERT INTO zapytania (id, budowa, termin, status) VALUES ('ZAP-001', 'Osiedle Testowe, budynek B', (CURRENT_DATE + 3), 'SZKIC') ON CONFLICT (id) DO NOTHING;\nINSERT INTO pozycje (zapytanie_id, nr, opis, ilosc, jm) VALUES\n  ('ZAP-001', 1, 'Pret zebrowany B500SP fi 12', 4.2, 't'),\n  ('ZAP-001', 2, 'Pret zebrowany B500SP fi 8', 1.1, 't'),\n  ('ZAP-001', 3, 'Siatka zbrojeniowa fi 6, 15x15', 40, 'szt') ON CONFLICT DO NOTHING;\nINSERT INTO odbiorcy (zapytanie_id, dostawca_id) SELECT 'ZAP-001', id FROM dostawcy ON CONFLICT DO NOTHING;\nCOMMIT;\nSELECT 'ok' AS status;",
+        "options": {}
+      },
+      "id": "node-06-q-reset",
+      "name": "Reset bazy oferty",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        440,
+        500
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres-oferty",
+          "name": "Postgres oferty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://symulator:8000/reset",
+        "sendHeaders": false,
+        "sendBody": false,
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-06-reset-sym",
+      "name": "Reset symulatora (best effort)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        500
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, reset: true }) }}",
+        "options": {}
+      },
+      "id": "node-06-r-reset",
+      "name": "Odpowiedz (reset)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 06 Sterowanie demo\n\nDwa webhooki POST:\n- `/demo/nastepny-dzien` — przesuwa wirtualny zegar o 1 dzien (UPSERT ustawienia) i uruchamia workflow 03 (przypomnienia + raport), zeby demo nie wymagalo czekania.\n- `/demo/reset` — TRUNCATE tabel biznesowych (oprocz `dostawcy` i `ustawienia`), reseed zapytania ZAP-001 z pozycjami i odbiorcami, reset `dni_przesuniecia=0`, best-effort reset symulatora.\n\nReset nie dotyka bazy `n8n` (workflow i executions zostaja).",
+        "height": 220,
+        "width": 440
+      },
+      "id": "note-06-opis",
+      "name": "Opis",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        20
+      ]
+    }
+  ],
+  "connections": {
+    "POST /demo/nastepny-dzien": {
+      "main": [
+        [
+          {
+            "node": "dni_przesuniecia + 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "dni_przesuniecia + 1": {
+      "main": [
+        [
+          {
+            "node": "Uruchom workflow 03 (przypomnienia + raport)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Uruchom workflow 03 (przypomnienia + raport)": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz (nastepny dzien)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /demo/reset": {
+      "main": [
+        [
+          {
+            "node": "Reset bazy oferty",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset bazy oferty": {
+      "main": [
+        [
+          {
+            "node": "Reset symulatora (best effort)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset symulatora (best effort)": {
+      "main": [
+        [
+          {
+            "node": "Odpowiedz (reset)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "00-bledy",
+    "executionTimeout": 60,
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
